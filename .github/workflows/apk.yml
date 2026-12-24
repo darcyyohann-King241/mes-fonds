@@ -1,0 +1,171 @@
+name: APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Creer le projet
+        run: |
+          mkdir -p app/src/main/java/com/fonds/app
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'com.fonds.app'
+            compileSdk 34
+            defaultConfig {
+              applicationId 'com.fonds.app'
+              minSdk 24
+              targetSdk 34
+              versionCode 1
+              versionName '1.0'
+            }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.SET_WALLPAPER"/>
+            <application android:label="Mes Fonds" android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/fonds/app/MainActivity.java <<'EOF'
+          package com.fonds.app;
+
+          import android.app.*;
+          import android.graphics.*;
+          import android.os.Bundle;
+          import android.widget.*;
+          import java.util.Random;
+
+          public class MainActivity extends Activity {
+            private LinearLayout list;
+            private int next = 1;
+
+            @Override public void onCreate(Bundle state) {
+              super.onCreate(state);
+              ScrollView scroll = new ScrollView(this);
+              scroll.setFitsSystemWindows(true);
+              LinearLayout root = new LinearLayout(this);
+              root.setOrientation(LinearLayout.VERTICAL);
+              list = new LinearLayout(this);
+              list.setOrientation(LinearLayout.VERTICAL);
+              Button more = new Button(this);
+              more.setText("Plus de fonds");
+              more.setOnClickListener(v -> addRows());
+              root.addView(list);
+              root.addView(more);
+              scroll.addView(root);
+              setContentView(scroll);
+              addRows();
+            }
+
+            private void addRows() {
+              int w = getResources().getDisplayMetrics().widthPixels / 2;
+              for (int r = 0; r < 4; r++) {
+                LinearLayout row = new LinearLayout(this);
+                for (int c = 0; c < 2; c++) {
+                  final int seed = next++;
+                  ImageView img = new ImageView(this);
+                  img.setImageBitmap(draw(seed, w / 2, w * 9 / 10));
+                  img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                  img.setPadding(8, 8, 8, 8);
+                  img.setOnClickListener(v -> choose(seed));
+                  row.addView(img, new LinearLayout.LayoutParams(w, w * 9 / 5));
+                }
+                list.addView(row);
+              }
+            }
+
+            private void choose(int seed) {
+              String[] items = {"Écran d'accueil", "Écran de verrouillage", "Les deux"};
+              int[] flags = {WallpaperManager.FLAG_SYSTEM, WallpaperManager.FLAG_LOCK,
+                  WallpaperManager.FLAG_SYSTEM | WallpaperManager.FLAG_LOCK};
+              new AlertDialog.Builder(this).setTitle("Appliquer ce fond")
+                  .setItems(items, (d, i) -> apply(seed, flags[i])).show();
+            }
+
+            private void apply(int seed, int flag) {
+              int w = getResources().getDisplayMetrics().widthPixels;
+              int h = getResources().getDisplayMetrics().heightPixels;
+              new Thread(() -> {
+                String msg = "Fond appliqué";
+                try {
+                  WallpaperManager.getInstance(this).setBitmap(draw(seed, w, h), null, true, flag);
+                } catch (Exception e) {
+                  msg = "Impossible d'appliquer le fond";
+                }
+                final String text = msg;
+                runOnUiThread(() -> Toast.makeText(this, text, Toast.LENGTH_SHORT).show());
+              }).start();
+            }
+
+            private Bitmap draw(int seed, int w, int h) {
+              Random r = new Random(seed * 7919L);
+              Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+              Canvas c = new Canvas(bm);
+              Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+              float hue = r.nextInt(360);
+              p.setShader(new LinearGradient(0, 0, 0, h, color(hue, .7f, .25f),
+                  color(hue + 60, .6f, .95f), Shader.TileMode.CLAMP));
+              c.drawRect(0, 0, w, h, p);
+              p.setShader(null);
+              if (seed % 3 == 0) {
+                for (int i = 0; i < 12; i++) {
+                  p.setColor(color(hue + r.nextInt(120), .5f, 1f));
+                  p.setAlpha(70);
+                  c.drawCircle(r.nextFloat() * w, r.nextFloat() * h, w * (.08f + r.nextFloat() * .3f), p);
+                }
+              } else if (seed % 3 == 1) {
+                p.setColor(color(hue + 40, .3f, 1f));
+                c.drawCircle(w * (.25f + r.nextFloat() * .5f), h * .35f, w * .18f, p);
+                for (int i = 0; i < 4; i++) {
+                  Path path = new Path();
+                  float y = h * (.55f + i * .11f);
+                  path.moveTo(0, y);
+                  path.cubicTo(w * .3f, y - h * r.nextFloat() * .15f,
+                      w * .7f, y + h * r.nextFloat() * .1f, w, y - h * r.nextFloat() * .08f);
+                  path.lineTo(w, h);
+                  path.lineTo(0, h);
+                  p.setColor(color(hue + 180, .5f, .6f - i * .13f));
+                  c.drawPath(path, p);
+                }
+              } else {
+                c.rotate(-35, w / 2f, h / 2f);
+                for (int i = 0; i < 9; i++) {
+                  p.setColor(color(hue + i * 20, .65f, .9f));
+                  p.setAlpha(150);
+                  float y = h * i / 8f;
+                  c.drawRect(-h, y, w + h, y + h * (.02f + r.nextFloat() * .07f), p);
+                }
+              }
+              return bm;
+            }
+
+            private int color(float h, float s, float v) {
+              return Color.HSVToColor(new float[]{h % 360, s, v});
+            }
+          }
+          EOF
+      - run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MesFonds-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
